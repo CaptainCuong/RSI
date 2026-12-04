@@ -18,8 +18,10 @@ esac
 OUTPUT_DIR=${5:-$DEFAULT_OUTPUT_DIR}             # results are reused per dir, so each precision gets its own
 GPU_MEM=${6:-"0.9"}                              # fraction of each GPU's memory vLLM may use
 
+PYTHON="${EVAL_PYTHON:-/home/cuong/miniconda3/envs/llama311/bin/python}"
+
 CUDA_VISIBLE_DEVICES="$GPUS" \
-python eval/eval.py \
+"$PYTHON" eval/eval.py \
 --model_name_or_path "$MODEL_PATH" \
 --data_names "$DATA_NAMES" \
 --output_dir "$OUTPUT_DIR" \

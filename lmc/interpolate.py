@@ -4,7 +4,8 @@ For each alpha the weights are theta(alpha) = (1 - alpha) * theta_start + alpha 
 fp32 by default: fine-tuning moves most weights only 0-2 bf16 steps, so saving in bf16 would round every weight to one of
 the two endpoints and the real position on the line would not be alpha. config.json gets the same dtype, so vLLM
 (dtype=auto) also runs the model in it. alpha = 0 is the start model (e.g. the base model), alpha = 1 the end model (e.g. a
-fine-tuned checkpoint). Config, tokenizer and chat template are copied from the end model, so every interpolated
+fine-tuned checkpoint); alpha < 0 extrapolates beyond the start model, away from the end model, and alpha > 1
+beyond the end model. Config, tokenizer and chat template are copied from the end model, so every interpolated
 model loads and evaluates like it. Tied lm_head weights are skipped when only one side stores them.
 Output: <output_dir>/alpha-<alpha>/
 

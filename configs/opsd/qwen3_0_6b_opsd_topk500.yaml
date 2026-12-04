@@ -1,0 +1,65 @@
+# On-policy self-distillation (OPSD) for Qwen3-0.6B on RSI's math12k, single GPU.
+# Copied from configs/math_deepmath/qwen3_4b_opsd.yaml; changes:
+#   - model Qwen3-0.6B, 1 GPU (vLLM TP=1), smaller batch / lengths
+#   - math12k has no worked solutions -> teacher hint is the final answer only (privileged_text_mode=answer_only)
+#   - thinking off for student/teacher/val to keep responses short at 0.6B
+#   - local parquet files from scripts/prepare_math12k.py, swanlab off
+method: opsd
+model_path: Qwen/Qwen3-0.6B
+use_lora: false
+n_gpus_per_node: 1
+
+learning_rate: 1e-6
+num_epochs: 2
+# _run_verl.sh uses 8 / vllm_tensor_parallel_size as the DP factor, so prompts per step = 4 * 8 = 32
+per_device_batch_size: 4
+group_size: 4
+ppo_mini_batch_size: 32
+max_grad_norm: 0.1
+warmup_steps: 20
+weight_decay: 0.01
+max_train_samples: 12000
+save_steps: 100
+eval_steps: 50
+logging_steps: 5
+rollout_is: token
+rollout_is_threshold: 2.0
+
+max_prompt_length: 1024
+max_completion_length: 2048
+val_max_completion_length: 2048
+actor_max_token_len_per_gpu: 16384
+temperature: 1.0
+top_p: 0.95
+top_k_sampling: 20
+student_enable_thinking: false
+val_enable_thinking: false
+val_do_sample: false
+val_n: 1
+val_temperature: 0.6
+val_top_p: 0.95
+val_top_k: 20
+val_batch_size: 64
+teacher_enable_thinking: false
+
+privileged_text_mode: answer_only
+privileged_text_source: gt_cot
+
+vllm_gpu_memory_utilization: 0.4
+vllm_tensor_parallel_size: 1
+
+beta: 0.0
+jsd_token_clip: 0.05
+full_logit_distill: true
+distill_add_tail: true
+top_k_distill: 500
+teacher_mode: fixed
+
+output_dir: ./outputs/math12k/Qwen3-0.6B/opsd_topk500
+data_dir: ./data
+train_files: ./data/verl/math12k/train.parquet
+val_files: ./data/verl/math500/val.parquet
+use_swanlab: false
+project_name: rlcsd-qwen3_0_6b-math12k
+experiment_name: opsd_topk500
+val_before_train: true
