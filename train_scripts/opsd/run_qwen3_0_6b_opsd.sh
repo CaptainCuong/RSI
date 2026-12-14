@@ -7,4 +7,5 @@ export CUDA_VISIBLE_DEVICES=${GPU:-3}
 source /data/home/cuong/RLCSD/.venv/bin/activate
 if [ ! -d "${CUDA_HOME:-/usr/local/cuda-12.6}" ]; then export CUDA_HOME=/usr/local/cuda; fi
 ray stop --force >/dev/null 2>&1 || true
+fuser -k /dev/nvidia"${CUDA_VISIBLE_DEVICES}" >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_0_6b_opsd.yaml" "$@"

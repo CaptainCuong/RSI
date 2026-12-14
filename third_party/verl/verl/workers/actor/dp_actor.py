@@ -30,6 +30,7 @@ from torch.distributed.tensor import DTensor
 import verl.utils.torch_functional as verl_F
 from verl import DataProto
 from verl.trainer.ppo.core_algos import agg_loss, get_policy_loss_fn, kl_penalty, _sd_cfg
+from verl.trainer.ppo.flow_credit import AttentionFlowCapture
 from verl.utils.attention_utils import index_first_axis, pad_input, rearrange, unpad_input
 from verl.utils.device import get_device_id, get_device_name
 from verl.utils.fsdp_utils import FSDPModule, fsdp2_clip_grad_norm_
@@ -1143,6 +1144,8 @@ class DataParallelPPOActor(BasePPOActor):
             select_keys.append("teacher_log_probs")
         if "teacher_entropy" in data.batch.keys():
             select_keys.append("teacher_entropy")
+        if "flow_answer_mask" in data.batch.keys():
+            select_keys.append("flow_answer_mask")
         if loss_mode == "srpo":
             if "token_level_scores" not in data.batch.keys():
                 raise ValueError("srpo requires token_level_scores for correctness routing")
@@ -1231,6 +1234,17 @@ class DataParallelPPOActor(BasePPOActor):
 
                     calculate_entropy = self.config.calculate_entropy or (entropy_coeff != 0)
                     loss_mode = self.config.policy_loss.get("loss_mode", "vanilla")
+                    # Entropy-selected OPSD ranks tokens by the student's full-vocab entropy.
+                    entropy_select_on = loss_mode == "opsd" and str(
+                        _sd_cfg(self.config, "entropy_select", "none")).lower() not in ("none", "", "false")
+                    if entropy_select_on and str(
+                            _sd_cfg(self.config, "entropy_select_source", "student")).lower() == "student":
+                        calculate_entropy = True
+                    # KL-selected OPSD logs the student entropy of the selected/unselected halves.
+                    kl_select_on = loss_mode == "opsd" and str(
+                        _sd_cfg(self.config, "kl_select", "none")).lower() not in ("none", "", "false")
+                    if kl_select_on:
+                        calculate_entropy = True
                     need_teacher = loss_mode in ("opsd", "opsd_ectr", "sdpo", "rlsd", "rlsd_ectr", "srpo", "rlcsd")
                     need_full_distill = need_teacher and loss_mode in ("opsd", "opsd_ectr", "sdpo", "srpo") and _sd_cfg(
                         self.config, "full_logit_distill", True
@@ -1358,14 +1372,42 @@ class DataParallelPPOActor(BasePPOActor):
                             teacher_topk_log_probs = teacher_outputs.get("topk_log_probs")
                             teacher_topk_indices = teacher_outputs.get("topk_indices")
 
+                    # FlowTracer: capture mid-layer attention from the student forward below.
+                    flow_capture = None
+                    if (
+                        loss_mode == "opsd"
+                        and bool(_sd_cfg(self.config, "flow_credit", False))
+                        and "flow_answer_mask" in model_inputs
+                    ):
+                        if self.use_ulysses_sp or self.use_prefix_grouper:
+                            raise ValueError("flow_credit does not support ulysses SP or prefix grouper.")
+                        flow_capture = AttentionFlowCapture(
+                            self.actor_module,
+                            attention_mask=model_inputs["attention_mask"],
+                            packed=self.use_remove_padding,
+                            layer_start=int(_sd_cfg(self.config, "flow_layer_start", -1)),
+                            layer_end=int(_sd_cfg(self.config, "flow_layer_end", -1)))
+
                     # all return: (bsz, response_length)
-                    outputs = self._forward_micro_batch(
-                        model_inputs,
-                        temperature=temperature,
-                        calculate_entropy=calculate_entropy,
-                        return_all_logps=need_full_distill and not use_sparse_topk,
-                        distill_topk=top_k_distill if use_sparse_topk and loss_mode in ("sdpo", "srpo") else None,
-                        topk_indices=teacher_topk_indices if use_sparse_topk and loss_mode in ("opsd", "opsd_ectr") else None)
+                    with flow_capture if flow_capture is not None else nullcontext():
+                        outputs = self._forward_micro_batch(
+                            model_inputs,
+                            temperature=temperature,
+                            calculate_entropy=calculate_entropy,
+                            return_all_logps=need_full_distill and not use_sparse_topk,
+                            distill_topk=top_k_distill if use_sparse_topk and loss_mode in ("sdpo", "srpo") else None,
+                            topk_indices=teacher_topk_indices if use_sparse_topk and loss_mode in ("opsd", "opsd_ectr") else None)
+
+                    flow_gamma = None
+                    if flow_capture is not None:
+                        flow_gamma, flow_metrics = flow_capture.compute_gammas(
+                            responses_len=model_inputs["responses"].size(-1),
+                            answer_mask=model_inputs["flow_answer_mask"],
+                            response_mask=response_mask,
+                            top_ratio=float(_sd_cfg(self.config, "flow_top_ratio", 0.4)),
+                            gamma_flow=float(_sd_cfg(self.config, "flow_gamma", 1.5)))
+                        micro_batch_metrics.update(flow_metrics)
+                        del flow_capture
                     log_prob = outputs["log_probs"]
                     entropy = outputs["entropys"] if calculate_entropy else None
                     student_all_log_probs = outputs.get("all_log_probs")
@@ -1505,6 +1547,10 @@ class DataParallelPPOActor(BasePPOActor):
                     if loss_mode in ("opsd", "sdpo", "rlsd", "srpo"):
                         loss_kwargs["teacher_log_probs"] = teacher_lp
                         loss_kwargs["teacher_entropy"] = teacher_ent
+                        if loss_mode == "opsd" and flow_gamma is not None:
+                            loss_kwargs["flow_gamma"] = flow_gamma
+                        if (entropy_select_on or kl_select_on) and entropy is not None:
+                            loss_kwargs["student_entropy"] = entropy
                         if need_full_distill:
                             if use_sparse_topk:
                                 loss_kwargs["student_topk_log_probs"] = student_topk_log_probs

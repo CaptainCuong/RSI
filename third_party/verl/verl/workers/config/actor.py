@@ -128,6 +128,25 @@ class PolicyLossConfig(BaseConfig):
     tau: Optional[float] = None
     lam: float = 0.5
     teacher_sync_interval: int = 10
+    # FlowTracer token credit (opsd only): weight the per-token distillation loss by
+    # gamma = flow_gamma on the top flow_top_ratio response tokens by attention-flow
+    # throughput (question -> \boxed{} answer), 1 elsewhere. See verl/trainer/ppo/flow_credit.py.
+    flow_credit: bool = False
+    flow_top_ratio: float = 0.4
+    flow_gamma: float = 1.5
+    flow_layer_start: int = -1  # -1 -> L//3 (index over attention layers)
+    flow_layer_end: int = -1  # -1 -> 2L//3 (exclusive)
+    # Entropy-selected OPSD (opsd only): distill only on the entropy_select_ratio fraction of
+    # each response's tokens with the highest ("high") or lowest ("low") entropy; "none" = all.
+    entropy_select: str = "none"
+    entropy_select_ratio: float = 0.5
+    entropy_select_source: str = "student"  # "student" (full-vocab, current policy) or "teacher"
+    # KL-selected OPSD (opsd only): distill only on the kl_select_ratio fraction of each
+    # response's tokens with the highest ("high") or lowest ("low") per-token teacher-student
+    # divergence; "none" = all. Exclusive with entropy_select.
+    kl_select: str = "none"
+    kl_select_ratio: float = 0.5
+    kl_select_score: str = "kl"  # "kl" (unclipped divergence, detached) or "loss" (clipped per-token loss)
     # ECTR variants: contrastive teacher-target/evidence parameters.
     opsd_ectr_alpha: float = 0.5
     opsd_ectr_log_w_floor: float = -30.0

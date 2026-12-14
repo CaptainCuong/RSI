@@ -1094,12 +1094,32 @@ def _compute_self_rollout_teacher_inputs(self, batch: DataProto) -> DataProto | 
 # Step 3: Compute teacher log probs (called during training phase)
 # ------------------------------------------------------------------ #
 
+def _attach_flow_answer_mask(self, batch: DataProto) -> None:
+    """FlowTracer: mark the response tokens of the last \\boxed{...} (B, R) for the actor."""
+    from verl.trainer.ppo.flow_credit import boxed_answer_token_mask
+
+    responses = batch.batch["responses"]
+    response_mask = batch.batch["response_mask"]
+    cache = getattr(self, "_flow_token_str_cache", None)
+    if cache is None:
+        cache = self._flow_token_str_cache = {}
+    mask = torch.zeros(responses.shape, dtype=torch.bool)
+    lengths = response_mask.sum(-1).tolist()
+    for i, row in enumerate(responses.tolist()):
+        n = int(lengths[i])
+        if n > 0:
+            mask[i, :n] = torch.tensor(boxed_answer_token_mask(self.tokenizer, row[:n], cache), dtype=torch.bool)
+    batch.batch["flow_answer_mask"] = mask.to(responses.device)
+
+
 def _compute_teacher_log_probs(self, batch: DataProto) -> DataProto | None:
     """Build teacher-side inputs from GT CoT or successful self-rollouts."""
     loss_mode = _cfg_get(self, "loss_mode", "vanilla")
     self._data_metric_overrides = {}
     if loss_mode not in DISTILL_LOSS_MODES:
         return None
+    if loss_mode == "opsd" and _cfg_bool(self, "flow_credit", False):
+        _attach_flow_answer_mask(self, batch)
     if loss_mode in RLCSD_LOSS_MODES:
         return _compute_rlcsd_teacher_inputs(self, batch)
 

@@ -190,8 +190,15 @@ if [ "$USE_LORA_LOWER" = "true" ]; then
 fi
 
 HYDRA_ARGS=()
+declare -A FLOW_CLI=()
 for arg in "$@"; do
     case "$arg" in
+        flow_credit=*|flow_top_ratio=*|flow_gamma=*|flow_layer_start=*|flow_layer_end=*|\
+        entropy_select=*|entropy_select_ratio=*|entropy_select_source=*|\
+        kl_select=*|kl_select_ratio=*|kl_select_score=*|divergence=*|jsd_token_clip=*)
+            # FlowTracer flags (opsd only), e.g. `flow_credit=true`; override the YAML.
+            FLOW_CLI["${arg%%=*}"]="${arg#*=}"
+            ;;
         resume_dir=*|+resume_dir=*)
             RESUME_DIR="${arg#*=}"
             ;;
@@ -249,6 +256,107 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+# FlowTracer runs get their own experiment name / output dir so they never mix with plain OPSD.
+FLOW_ON=$(Y flow_credit false)
+[ -n "${FLOW_CLI[flow_credit]+x}" ] && FLOW_ON="${FLOW_CLI[flow_credit]}"
+case "$(echo "$FLOW_ON" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes|on)
+        if [ "$METHOD" != "opsd" ]; then
+            echo "flow_credit is only implemented for method=opsd (got ${METHOD})" >&2
+            exit 1
+        fi
+        [[ "$EXPERIMENT_NAME" == *_flow ]] || EXPERIMENT_NAME="${EXPERIMENT_NAME}_flow"
+        OUTPUT_DIR="${OUTPUT_DIR%/}"
+        [[ "$OUTPUT_DIR" == *_flow ]] || OUTPUT_DIR="${OUTPUT_DIR}_flow"
+        ;;
+esac
+
+# Entropy-selected OPSD (train only on the highest/lowest-entropy tokens) also gets
+# its own experiment name / output dir: _hient<pct> or _loent<pct>.
+ENTSEL=$(Y entropy_select none)
+[ -n "${FLOW_CLI[entropy_select]+x}" ] && ENTSEL="${FLOW_CLI[entropy_select]}"
+ENTSEL=$(echo "$ENTSEL" | tr '[:upper:]' '[:lower:]')
+if [ "$ENTSEL" = "high" ] || [ "$ENTSEL" = "low" ]; then
+    if [ "$METHOD" != "opsd" ]; then
+        echo "entropy_select is only implemented for method=opsd (got ${METHOD})" >&2
+        exit 1
+    fi
+    ENTSEL_RATIO=$(Y entropy_select_ratio 0.5)
+    [ -n "${FLOW_CLI[entropy_select_ratio]+x}" ] && ENTSEL_RATIO="${FLOW_CLI[entropy_select_ratio]}"
+    ENTSEL_PCT=$(awk -v r="$ENTSEL_RATIO" 'BEGIN{printf "%d", r*100+0.5}')
+    if [ "$ENTSEL" = "high" ]; then ENTSEL_TAG="_hient${ENTSEL_PCT}"; else ENTSEL_TAG="_loent${ENTSEL_PCT}"; fi
+    [[ "$EXPERIMENT_NAME" == *"$ENTSEL_TAG" ]] || EXPERIMENT_NAME="${EXPERIMENT_NAME}${ENTSEL_TAG}"
+    OUTPUT_DIR="${OUTPUT_DIR%/}"
+    [[ "$OUTPUT_DIR" == *"$ENTSEL_TAG" ]] || OUTPUT_DIR="${OUTPUT_DIR}${ENTSEL_TAG}"
+elif [ "$ENTSEL" != "none" ] && [ -n "$ENTSEL" ]; then
+    echo "entropy_select must be high, low or none (got ${ENTSEL})" >&2
+    exit 1
+fi
+
+# KL-selected OPSD (train only on the highest/lowest teacher-student divergence tokens):
+# own experiment name / output dir _hikl<pct> or _lokl<pct>. Exclusive with entropy_select.
+KLSEL=$(Y kl_select none)
+[ -n "${FLOW_CLI[kl_select]+x}" ] && KLSEL="${FLOW_CLI[kl_select]}"
+KLSEL=$(echo "$KLSEL" | tr '[:upper:]' '[:lower:]')
+if [ "$KLSEL" = "high" ] || [ "$KLSEL" = "low" ]; then
+    if [ "$METHOD" != "opsd" ]; then
+        echo "kl_select is only implemented for method=opsd (got ${METHOD})" >&2
+        exit 1
+    fi
+    if [ "$ENTSEL" = "high" ] || [ "$ENTSEL" = "low" ]; then
+        echo "kl_select and entropy_select are mutually exclusive" >&2
+        exit 1
+    fi
+    KLSEL_RATIO=$(Y kl_select_ratio 0.5)
+    [ -n "${FLOW_CLI[kl_select_ratio]+x}" ] && KLSEL_RATIO="${FLOW_CLI[kl_select_ratio]}"
+    KLSEL_PCT=$(awk -v r="$KLSEL_RATIO" 'BEGIN{printf "%d", r*100+0.5}')
+    if [ "$KLSEL" = "high" ]; then KLSEL_TAG="_hikl${KLSEL_PCT}"; else KLSEL_TAG="_lokl${KLSEL_PCT}"; fi
+    KLSEL_SCORE=$(Y kl_select_score kl)
+    [ -n "${FLOW_CLI[kl_select_score]+x}" ] && KLSEL_SCORE="${FLOW_CLI[kl_select_score]}"
+    [ "$(echo "$KLSEL_SCORE" | tr '[:upper:]' '[:lower:]')" = "loss" ] && KLSEL_TAG="${KLSEL_TAG}loss"
+    [[ "$EXPERIMENT_NAME" == *"$KLSEL_TAG" ]] || EXPERIMENT_NAME="${EXPERIMENT_NAME}${KLSEL_TAG}"
+    OUTPUT_DIR="${OUTPUT_DIR%/}"
+    [[ "$OUTPUT_DIR" == *"$KLSEL_TAG" ]] || OUTPUT_DIR="${OUTPUT_DIR}${KLSEL_TAG}"
+elif [ "$KLSEL" != "none" ] && [ -n "$KLSEL" ]; then
+    echo "kl_select must be high, low or none (got ${KLSEL})" >&2
+    exit 1
+fi
+
+# Distillation divergence (opsd only). forward = KL(teacher || student) (beta=0, default);
+# reverse = KL(student || teacher) (beta=1). Sets the loss's beta and suffixes the experiment
+# name / output dir with _rkl. Same teacher top-k + tail support and per-entry clip as forward.
+DIVERGENCE=$(Y divergence forward)
+[ -n "${FLOW_CLI[divergence]+x}" ] && DIVERGENCE="${FLOW_CLI[divergence]}"
+DIVERGENCE=$(echo "$DIVERGENCE" | tr '[:upper:]' '[:lower:]')
+case "$DIVERGENCE" in
+    forward|fkl) ;;
+    reverse|rkl)
+        if [ "$METHOD" != "opsd" ]; then
+            echo "divergence=reverse is only implemented for method=opsd (got ${METHOD})" >&2
+            exit 1
+        fi
+        YAML_BETA=$(Y beta 0.0)
+        if ! awk -v b="$YAML_BETA" 'BEGIN{exit !(b+0==0 || b+0==1)}'; then
+            echo "divergence=reverse conflicts with beta=${YAML_BETA} in ${CONFIG}" >&2
+            exit 1
+        fi
+        FLOW_CLI[beta]=1.0
+        [[ "$EXPERIMENT_NAME" == *_rkl ]] || EXPERIMENT_NAME="${EXPERIMENT_NAME}_rkl"
+        OUTPUT_DIR="${OUTPUT_DIR%/}"
+        [[ "$OUTPUT_DIR" == *_rkl ]] || OUTPUT_DIR="${OUTPUT_DIR}_rkl"
+        ;;
+    *)
+        echo "divergence must be forward or reverse (got ${DIVERGENCE})" >&2
+        exit 1
+        ;;
+esac
+# Turning the per-entry clip off from the command line (jsd_token_clip=0) tags the run _noclip.
+if [ -n "${FLOW_CLI[jsd_token_clip]+x}" ] && awk -v c="${FLOW_CLI[jsd_token_clip]}" 'BEGIN{exit !(c+0<=0)}'; then
+    [[ "$EXPERIMENT_NAME" == *_noclip ]] || EXPERIMENT_NAME="${EXPERIMENT_NAME}_noclip"
+    OUTPUT_DIR="${OUTPUT_DIR%/}"
+    [[ "$OUTPUT_DIR" == *_noclip ]] || OUTPUT_DIR="${OUTPUT_DIR}_noclip"
+fi
 
 # Build reward overrides only after command-line wrapper arguments have been
 # parsed.  Otherwise custom_reward_function_path/name overrides are silently
@@ -494,8 +602,12 @@ for key in beta jsd_token_clip teacher_mode \
            rlcsd_residual_clip_low rlcsd_residual_clip_high rlcsd_k_max \
            opsd_ectr_alpha opsd_ectr_log_w_floor opsd_ectr_cw_tau \
            rlsd_ectr_lam \
-           srpo_beta srpo_correctness_threshold; do
+           srpo_beta srpo_correctness_threshold \
+           flow_credit flow_top_ratio flow_gamma flow_layer_start flow_layer_end \
+           entropy_select entropy_select_ratio entropy_select_source \
+           kl_select kl_select_ratio kl_select_score; do
     val=$(Y $key "")
+    [ -n "${FLOW_CLI[$key]+x}" ] && val="${FLOW_CLI[$key]}"
     [ -n "$val" ] && [ "$val" != "None" ] && ALGO="$ALGO +actor_rollout_ref.actor.policy_loss.${key}=${val}"
 done
 if [ "$METHOD" != "grpo" ] && [ "$METHOD" != "opd" ]; then

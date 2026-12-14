@@ -2579,6 +2579,29 @@ def _sd_prepare_distill_log_probs(
     return student_topk, teacher_topk
 
 
+def _sd_entropy_select_mask(entropy, response_mask, mode, ratio, name="entropy_select"):
+    """Keep, per response, the top-`ratio` fraction of valid tokens ranked by a score.
+
+    The score is the token entropy for entropy_select and the per-token teacher-student
+    divergence for kl_select. mode="high" keeps the highest-scoring tokens, mode="low" the
+    lowest. Ranking is done within each sequence (so every response contributes) on the
+    detached score; k = max(1, round(ratio * n_valid)). Returns a mask with response_mask's dtype.
+    """
+    assert mode in ("high", "low"), f"{name} must be 'high' or 'low', got {mode!r}"
+    valid = response_mask.bool()
+    n_valid = valid.sum(-1)
+    k = torch.clamp((n_valid.float() * ratio).round().long(), min=1)
+    k = torch.where(n_valid > 0, k, torch.zeros_like(k))
+    descending = mode == "high"
+    fill = float("-inf") if descending else float("inf")
+    score = entropy.detach().float().masked_fill(~valid, fill)
+    order = torch.argsort(score, dim=-1, descending=descending, stable=True)
+    ranks = torch.empty_like(order)
+    ranks.scatter_(-1, order, torch.arange(order.size(-1), device=order.device).expand_as(order))
+    selected = (ranks < k.unsqueeze(-1)) & valid
+    return selected.to(response_mask.dtype)
+
+
 def _sd_prepare_sparse_topk_log_probs(student_topk_log_probs, teacher_topk_log_probs, add_tail=True):
     """Finalize aligned sparse top-k log-probs by adding a tail bucket or renormalizing."""
     assert student_topk_log_probs is not None and teacher_topk_log_probs is not None, (
@@ -2695,14 +2718,77 @@ def compute_policy_loss_opsd(old_log_prob, log_prob, advantages, response_mask,
         if jsd_token_clip > 0:
             per_token_loss = per_token_loss.clamp(max=jsd_token_clip)
 
+    # KL-selected OPSD score (detached), taken before flow / IS weighting.
+    # kl_select_score="kl" (default): the UNCLIPPED divergence of the same beta over the same
+    # (top-k + tail) support, so the ranking is not distorted by the per-entry clip and is never
+    # negative; "loss": the clipped per-token loss actually being optimized.
+    kl_select = str(_sd_cfg(config, "kl_select", "none")).lower()
+    kl_select_on = kl_select not in ("none", "", "false")
+    kl_score = None
+    if kl_select_on:
+        kl_score_kind = str(_sd_cfg(config, "kl_select_score", "kl")).lower()
+        assert kl_score_kind in ("kl", "loss"), f"kl_select_score must be 'kl' or 'loss', got {kl_score_kind!r}"
+        with torch.no_grad():
+            if kl_score_kind == "loss":
+                kl_score = per_token_loss.detach()
+            elif full_logit_distill:
+                kl_score = _sd_generalized_jsd(student_distill.detach(), teacher_distill.detach(), beta, vocab_clip=None)
+            else:
+                kl_score = (teacher_lp.detach() - log_prob.detach()).pow(2)
+
+    # FlowTracer: per-token credit weights (B, R), computed by the actor from attention flow.
+    flow_gamma = kwargs.get("flow_gamma")
+    if flow_gamma is not None:
+        per_token_loss = per_token_loss * flow_gamma.to(per_token_loss.dtype).detach()
+
     if rollout_is_weights is not None:
         per_token_loss = per_token_loss * rollout_is_weights
-    loss = _sd_token_mean(per_token_loss, response_mask)
+
+    # Entropy-selected OPSD: train only on the top-ratio highest ("high") or lowest
+    # ("low") entropy tokens of each response; the remaining tokens get no gradient.
+    entropy_select = str(_sd_cfg(config, "entropy_select", "none")).lower()
+    loss_mask = response_mask
+    sel_metrics = {}
+    assert not (kl_select_on and entropy_select not in ("none", "", "false")), (
+        "entropy_select and kl_select are mutually exclusive; set one of them to 'none'.")
+    if kl_select_on:
+        # KL-selected OPSD: train only on the top-ratio highest ("high") or lowest ("low")
+        # teacher-student divergence tokens of each response; the rest get no gradient.
+        ratio = float(_sd_cfg(config, "kl_select_ratio", 0.5))
+        loss_mask = _sd_entropy_select_mask(kl_score, response_mask, kl_select, ratio, name="kl_select")
+        unselected = response_mask * (1 - loss_mask)
+        sel_metrics = {
+            "klsel/selected_frac": (loss_mask.sum() / response_mask.sum().clamp(min=1)).item(),
+            "klsel/score_selected": _sd_token_mean(kl_score, loss_mask).item(),
+            "klsel/score_unselected": _sd_token_mean(kl_score, unselected).item(),
+            "klsel/loss_unselected": _sd_token_mean(per_token_loss.detach(), unselected).item()}
+        student_entropy = kwargs.get("student_entropy")
+        if student_entropy is not None:
+            sel_metrics["klsel/entropy_selected"] = _sd_token_mean(student_entropy.detach(), loss_mask).item()
+            sel_metrics["klsel/entropy_unselected"] = _sd_token_mean(student_entropy.detach(), unselected).item()
+    elif entropy_select not in ("none", "", "false"):
+        ratio = float(_sd_cfg(config, "entropy_select_ratio", 0.5))
+        source = str(_sd_cfg(config, "entropy_select_source", "student")).lower()
+        sel_entropy = kwargs.get("student_entropy") if source == "student" else kwargs.get("teacher_entropy")
+        assert sel_entropy is not None, (
+            f"entropy_select={entropy_select} with entropy_select_source={source} "
+            f"requires {source}_entropy, but it was not passed to the loss."
+        )
+        loss_mask = _sd_entropy_select_mask(sel_entropy, response_mask, entropy_select, ratio)
+        unselected = response_mask * (1 - loss_mask)
+        sel_metrics = {
+            "entsel/selected_frac": (loss_mask.sum() / response_mask.sum().clamp(min=1)).item(),
+            "entsel/entropy_selected": _sd_token_mean(sel_entropy.detach(), loss_mask).item(),
+            "entsel/entropy_unselected": _sd_token_mean(sel_entropy.detach(), unselected).item(),
+            "entsel/loss_unselected": _sd_token_mean(per_token_loss.detach(), unselected).item()}
+
+    loss = _sd_token_mean(per_token_loss, loss_mask)
     metrics = {
         "distill_loss": loss.item(),
         "distill_beta": beta,
         "distill_topk": float(top_k_distill),
         "distill_full_logit": float(full_logit_distill)}
+    metrics.update(sel_metrics)
     metrics.update(_sd_teacher_metrics(teacher_lp, log_prob, response_mask, kwargs.get("teacher_entropy")))
     return loss, metrics
 
