@@ -120,7 +120,7 @@ Checkpoints are saved every `save_steps` steps as `global_step_<N>/actor/` in FS
 
 [`eval/eval.sh`](eval/eval.sh) runs vLLM in its own Python environment, given by `EVAL_PYTHON`
 (default `/home/cuong/miniconda3/envs/llama311/bin/python`). That environment has vLLM 0.23.0,
-torch 2.11 and transformers 5.6. Any environment with `vllm`, `transformers` and `math-verify`
+torch 2.11 and transformers 5.6. Any environment with `vllm`, `transformers`, `latex2sympy2` and `word2number`
 should work; set it with
 
 ```bash
@@ -188,7 +188,5 @@ done
 | `third_party/verl/` | Modified verl |
 | `src/` | OPSD prompt formatting, rewards, entry points |
 | `data/verl/` | Training and validation parquet files |
-| `eval/` | Evaluation script, prompts and benchmark data |
-| `analysis/` | Entropy and comparison analysis and plots |
-| `gen_data/` | Sampling and filtering scripts for SFT data |
+| `eval/` | Evaluation script, answer grading (`eval/utils/`), prompts and benchmark data |
 | `outputs/` | Checkpoints and eval results (not in git) |

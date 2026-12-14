@@ -28,7 +28,6 @@ data/*
 newloss.py
 /plot_*.py
 requirements_opsd.txt
-analysis/answer_viewer/index.html
 
 # Training artifacts
 saves/
@@ -58,4 +57,13 @@ configs/opsd/qwen3_0_6b*.yaml
 train_scripts/opsd*/run_qwen3_0_6b_*.sh
 train_scripts/train_qwen3_0.6B*.sh
 eval/eval_*0.6b.sh
-analysis/plot_opsd_0.6b_analysis.py
+
+# Analysis, SFT data generation, linear mode connectivity and response stats: local only
+analysis/
+gen_data/
+lmc/
+stats/
+eval/eval_lmc.sh
+eval/eval_opsd_4b_lmc.sh
+eval/eval_opsd_8b_lmc.sh
+eval/eval_opsd_748.sh

@@ -1,7 +1,7 @@
 """Evaluate a model on math benchmarks with vLLM (port of SLM_REASONING/eval/eval.py).
 
 Loads the model once and evaluates every benchmark in --data_names (eval/data/<name>/test.jsonl), or a
-single file given by --data_file. Answers are extracted and graded with gen_data/utils in parallel
+single file given by --data_file. Answers are extracted and graded with eval/utils in parallel
 worker processes. Per-benchmark generations are saved as jsonl (resumable: finished questions are
 skipped on rerun) and all metrics are merged into one metrics json per model and sampling config.
 
@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 from math import comb
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(THIS_DIR, "..", "gen_data"))
+sys.path.insert(0, THIS_DIR)
 from generate import load_prompt, load_examples, get_question, load_done, set_seed, _init_grader, _grade  # noqa: E402
 
 # benchmarks whose `answer` field is not the bare final answer
