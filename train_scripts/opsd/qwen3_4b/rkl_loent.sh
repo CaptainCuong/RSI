@@ -3,9 +3,9 @@
 # Tokens are ranked per response by the student's full-vocab entropy (detached); the
 # remaining 50% get no distillation gradient. Loss = token-mean over the selected tokens.
 # Experiment/output dir: opsd_loent50_rkl.
-# Usage: GPUS=0,1 bash train_scripts/opsd_rkl/run_qwen3_4b_opsd_loent_rkl.sh [extra overrides]
+# Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_4b/rkl_loent.sh [extra overrides]
 set -euo pipefail
-RSI="$(cd "$(dirname "$0")/../.." && pwd)"
+RSI="$(cd "$(dirname "$0")/../../.." && pwd)"
 export CUDA_VISIBLE_DEVICES=${GPUS:-2,3}
 source /data/home/cuong/RLCSD/.venv/bin/activate
 if [ ! -d "${CUDA_HOME:-/usr/local/cuda-12.6}" ]; then export CUDA_HOME=/usr/local/cuda; fi

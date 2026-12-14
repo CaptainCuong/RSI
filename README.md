@@ -74,36 +74,37 @@ after the script name override config values.
 
 ```bash
 # Baseline OPSD (forward KL on all tokens)
-GPUS=0,1 bash train_scripts/opsd/run_qwen3_4b_opsd.sh
+GPUS=0,1 bash train_scripts/opsd/qwen3_4b/fkl_all.sh
 
 # Override any config value on the command line
-GPUS=0,1 bash train_scripts/opsd/run_qwen3_4b_opsd.sh num_epochs=1 save_steps=50
+GPUS=0,1 bash train_scripts/opsd/qwen3_4b/fkl_all.sh num_epochs=1 save_steps=50
 ```
 
 Every model trains on two GPUs, chosen with `GPUS` (default `2,3`). The batch size does not depend
 on the number of GPUs, so all model sizes take the same number of steps.
 
-### Variants
+### Experiment grid
 
-| Folder | What changes | Options |
+Scripts live in `train_scripts/opsd/qwen3_<m>/` (`<m>` = `1_7b`, `4b`, `8b`), one per setting:
+3 token sets × 2 divergences = 6 settings per model. All use the same learning rate (1e-6),
+4 epochs, a checkpoint every 100 steps and 2 GPUs.
+
+| Tokens trained on | Forward KL, KL(teacher ‖ student) | Reverse KL, KL(student ‖ teacher) |
 |---|---|---|
-| [`opsd/`](train_scripts/opsd) | Baseline: forward KL, KL(teacher ‖ student), on all tokens | `top_k_distill` |
-| [`opsd_rkl/`](train_scripts/opsd_rkl) | Reverse KL, KL(student ‖ teacher) | `divergence=reverse` |
-| [`opsd_entsel/`](train_scripts/opsd_entsel) | Train only on the 50% highest- or lowest-entropy tokens of each response | `entropy_select=high\|low`, `entropy_select_ratio=0.5`, `entropy_select_source` |
-
-Main experiment grid: 3 token sets × 2 divergences = 6 settings, each for Qwen3-1.7B, 4B and 8B
-(`<m>` = `1_7b`, `4b`, `8b`). All use the same learning rate (1e-6), 4 epochs, a
-checkpoint every 100 steps and 2 GPUs.
-
-| Tokens trained on | Forward KL | Reverse KL |
-|---|---|---|
-| All tokens | `opsd/run_qwen3_<m>_opsd.sh` | `opsd_rkl/run_qwen3_<m>_opsd_rkl.sh` |
-| 50% highest entropy | `opsd_entsel/run_qwen3_<m>_opsd_hient.sh` | `opsd_rkl/run_qwen3_<m>_opsd_hient_rkl.sh` |
-| 50% lowest entropy | `opsd_entsel/run_qwen3_<m>_opsd_loent.sh` | `opsd_rkl/run_qwen3_<m>_opsd_loent_rkl.sh` |
+| All tokens | `fkl_all.sh` | `rkl_all.sh` |
+| 50% highest entropy | `fkl_hient.sh` | `rkl_hient.sh` |
+| 50% lowest entropy | `fkl_loent.sh` | `rkl_loent.sh` |
 
 ```bash
-GPUS=0,1 bash train_scripts/opsd_rkl/run_qwen3_8b_opsd_loent_rkl.sh
+GPUS=0,1 bash train_scripts/opsd/qwen3_8b/rkl_loent.sh
 ```
+
+The settings map to these options, which you can also pass to any script:
+
+| Option | Effect |
+|---|---|
+| `divergence=reverse` | Reverse KL instead of forward KL |
+| `entropy_select=high\|low`, `entropy_select_ratio=0.5` | Train only on the highest- or lowest-entropy tokens of each response, ranked by the student's entropy (`entropy_select_source=teacher` ranks by the teacher's) |
 
 `divergence=reverse` needs `beta: 0.0`
 or `1.0` in the config.
@@ -184,7 +185,7 @@ done
 | Path | Content |
 |---|---|
 | `configs/opsd/` | Training configs per model |
-| `train_scripts/` | Training launchers |
+| `train_scripts/opsd/` | Training launcher (`_run_verl.sh`) and one folder of scripts per model |
 | `third_party/verl/` | Modified verl |
 | `src/` | OPSD prompt formatting, rewards, entry points |
 | `data/verl/` | Training and validation parquet files |

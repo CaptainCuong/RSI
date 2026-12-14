@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# OPSD with FORWARD KL, KL(teacher || student) (beta=0), on the 50% highest-entropy tokens of each response (Qwen3-1.7B, math12k, 2 GPUs).
+# OPSD with REVERSE KL, KL(student || teacher) (beta=1), on the 50% highest-entropy tokens of each response (Qwen3-1.7B, math12k, 2 GPUs).
 # Tokens are ranked per response by the student's full-vocab entropy (detached); the
 # remaining 50% get no distillation gradient. Loss = token-mean over the selected tokens.
-# Experiment/output dir: opsd_hient50.
-# Usage: GPUS=0,1 bash train_scripts/opsd_entsel/run_qwen3_1_7b_opsd_hient.sh [extra overrides]
+# Experiment/output dir: opsd_hient50_rkl.
+# Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_1_7b/rkl_hient.sh [extra overrides]
 set -euo pipefail
-RSI="$(cd "$(dirname "$0")/../.." && pwd)"
+RSI="$(cd "$(dirname "$0")/../../.." && pwd)"
 export CUDA_VISIBLE_DEVICES=${GPUS:-2,3}
 source /data/home/cuong/RLCSD/.venv/bin/activate
 if [ ! -d "${CUDA_HOME:-/usr/local/cuda-12.6}" ]; then export CUDA_HOME=/usr/local/cuda; fi
 ray stop --force >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_1_7b_opsd.yaml" \
-    entropy_select=high entropy_select_ratio=0.5 "$@"
+    divergence=reverse entropy_select=high entropy_select_ratio=0.5 "$@"

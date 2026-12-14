@@ -55,7 +55,7 @@ nohup.out
 # Qwen3-0.6B experiments are kept locally only
 configs/opsd/qwen3_0_6b*.yaml
 train_scripts/opsd*/run_qwen3_0_6b_*.sh
-train_scripts/train_qwen3_0.6B*.sh
+train_scripts/train_qwen3_*.sh
 eval/eval_*0.6b.sh
 
 # Analysis, SFT data generation, linear mode connectivity and response stats: local only
@@ -67,3 +67,6 @@ eval/eval_lmc.sh
 eval/eval_opsd_4b_lmc.sh
 eval/eval_opsd_8b_lmc.sh
 eval/eval_opsd_748.sh
+
+# LLaMA-Factory SFT scripts and DeepSpeed configs: local only
+train_scripts/ds_z*_config.json

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# OPSD with REVERSE KL, KL(student || teacher) (beta=1), on all response tokens (Qwen3-4B, math12k, 2 GPUs).
-# Experiment/output dir: opsd_rkl.
-# Usage: GPUS=0,1 bash train_scripts/opsd_rkl/run_qwen3_4b_opsd_rkl.sh [extra overrides]
+# OPSD: Qwen3-4B on RSI math12k, 2 GPUs.
+# Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_4b/fkl_all.sh [extra hydra overrides]
 set -euo pipefail
-RSI="$(cd "$(dirname "$0")/../.." && pwd)"
+RSI="$(cd "$(dirname "$0")/../../.." && pwd)"
 export CUDA_VISIBLE_DEVICES=${GPUS:-2,3}
 source /data/home/cuong/RLCSD/.venv/bin/activate
 if [ ! -d "${CUDA_HOME:-/usr/local/cuda-12.6}" ]; then export CUDA_HOME=/usr/local/cuda; fi
 ray stop --force >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_4b_opsd.yaml" \
-    divergence=reverse "$@"
+    "$@"

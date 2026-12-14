@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # OPSD: Qwen3-1.7B on RSI math12k, 2 GPUs.
-# Usage: GPUS=0,1 bash train_scripts/opsd/run_qwen3_1_7b_opsd.sh [extra hydra overrides]
+# Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_1_7b/fkl_all.sh [extra hydra overrides]
 set -euo pipefail
-RSI="$(cd "$(dirname "$0")/../.." && pwd)"
+RSI="$(cd "$(dirname "$0")/../../.." && pwd)"
 export CUDA_VISIBLE_DEVICES=${GPUS:-2,3}
 source /data/home/cuong/RLCSD/.venv/bin/activate
 if [ ! -d "${CUDA_HOME:-/usr/local/cuda-12.6}" ]; then export CUDA_HOME=/usr/local/cuda; fi
