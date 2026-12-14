@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OPSD with REVERSE KL, KL(student || teacher) (beta=1), on all response tokens (Qwen3-8B, math12k, 2 GPUs, param+optimizer offload).
+# OPSD with REVERSE KL, KL(student || teacher) (beta=1), on all response tokens (Qwen3-8B, math12k, 2 GPUs).
 # Experiment/output dir: opsd_rkl.
 # Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_8b/rkl_all.sh [extra overrides]
 set -euo pipefail
@@ -15,6 +15,4 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
 ray stop --force >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_8b_opsd.yaml" \
-    actor_rollout_ref.actor.fsdp_config.param_offload=True \
-    actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
     divergence=reverse "$@"

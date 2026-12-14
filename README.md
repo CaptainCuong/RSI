@@ -3,13 +3,23 @@
 This repo trains Qwen3 models with on-policy self-distillation (OPSD) using a modified copy of
 [verl](third_party/verl) and evaluates them on math benchmarks with vLLM.
 
-In OPSD the model is both student and teacher. The student answers a problem; the teacher is the
-same model with the final answer added to its prompt. The student is trained to match the teacher's
-next-token distribution on the student's own rollouts.
+In OPSD the model teaches itself:
+
+- **Student:** the model being trained. It answers each problem (4 samples per problem), and
+  training happens on these responses.
+- **Teacher:** a frozen copy of the starting model (`teacher_mode: fixed`). It reads the same
+  problem with the final answer added to its prompt, then scores the student's response token by
+  token.
+- **Loss:** at each response token, the divergence between the teacher's and the student's
+  next-token distributions. Forward KL, KL(teacher ‖ student), by default (`beta: 0.0`); reverse
+  KL, KL(student ‖ teacher), with `divergence=reverse`. The distributions cover the teacher's top
+  100 tokens plus one bucket for the remaining probability (`top_k_distill: 100`,
+  `distill_add_tail: true`), and each term of the sum (one token, one vocabulary
+  entry) is clipped at 0.05 (`jsd_token_clip`).
 
 ## 1. Training environment
 
-Requirements: Linux, NVIDIA GPUs (tested on H100, driver 580), CUDA 12.x toolkit, Python 3.12.
+Requirements: Linux, NVIDIA GPUs (used on H100, driver 580), CUDA 12.x toolkit, Python 3.12.
 
 ```bash
 uv venv --python 3.12 .venv && source .venv/bin/activate
@@ -24,7 +34,7 @@ Use the verl in `third_party/verl`, not the PyPI or upstream one. This copy chan
 [`_run_verl.sh`](train_scripts/opsd/_run_verl.sh) puts `third_party/verl` first on `PYTHONPATH`,
 so this copy runs even if another verl is installed.
 
-Then point the training scripts at your environment. Every `train_scripts/*/run_*.sh` contains
+Then point the training scripts at your environment. Every `train_scripts/opsd/qwen3_*/*.sh` contains
 
 ```bash
 source /data/home/cuong/RLCSD/.venv/bin/activate
@@ -70,7 +80,7 @@ after the script name override config values.
 |---|---|---|
 | Qwen3-1.7B | 2 | `configs/opsd/qwen3_1_7b_opsd.yaml` |
 | Qwen3-4B | 2 | `configs/opsd/qwen3_4b_opsd.yaml` |
-| Qwen3-8B | 2, parameter and optimizer offload between phases | `configs/opsd/qwen3_8b_opsd.yaml` |
+| Qwen3-8B | 2 | `configs/opsd/qwen3_8b_opsd.yaml` |
 
 ```bash
 # Baseline OPSD (forward KL on all tokens)
@@ -106,8 +116,7 @@ The settings map to these options, which you can also pass to any script:
 | `divergence=reverse` | Reverse KL instead of forward KL |
 | `entropy_select=high\|low`, `entropy_select_ratio=0.5` | Train only on the highest- or lowest-entropy tokens of each response, ranked by the student's entropy (`entropy_select_source=teacher` ranks by the teacher's) |
 
-`divergence=reverse` needs `beta: 0.0`
-or `1.0` in the config.
+`divergence=reverse` needs `beta: 0.0` or `1.0` in the config.
 
 ### Outputs
 
@@ -121,8 +130,8 @@ Checkpoints are saved every `save_steps` steps as `global_step_<N>/actor/` in FS
 
 [`eval/eval.sh`](eval/eval.sh) runs vLLM in its own Python environment, given by `EVAL_PYTHON`
 (default `/home/cuong/miniconda3/envs/llama311/bin/python`). That environment has vLLM 0.23.0,
-torch 2.11 and transformers 5.6. Any environment with `vllm`, `transformers`, `latex2sympy2` and `word2number`
-should work; set it with
+torch 2.11 and transformers 5.6. Any environment with `vllm`, `transformers`, `latex2sympy2` and
+`word2number` should work; set it with
 
 ```bash
 export EVAL_PYTHON=/path/to/python

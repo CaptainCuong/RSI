@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OPSD: Qwen3-8B on RSI math12k, 2 GPUs (param+optimizer offload for memory).
+# OPSD: Qwen3-8B on RSI math12k, 2 GPUs.
 # Usage: GPUS=0,1 bash train_scripts/opsd/qwen3_8b/fkl_all.sh [extra hydra overrides]
 set -euo pipefail
 RSI="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -14,6 +14,4 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
 ray stop --force >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_8b_opsd.yaml" \
-    actor_rollout_ref.actor.fsdp_config.param_offload=True \
-    actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
     "$@"

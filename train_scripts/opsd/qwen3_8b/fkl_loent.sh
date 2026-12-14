@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OPSD with FORWARD KL, KL(teacher || student) (beta=0), on the 50% lowest-entropy tokens of each response (Qwen3-8B, math12k, 2 GPUs, param+optimizer offload).
+# OPSD with FORWARD KL, KL(teacher || student) (beta=0), on the 50% lowest-entropy tokens of each response (Qwen3-8B, math12k, 2 GPUs).
 # Tokens are ranked per response by the student's full-vocab entropy (detached); the
 # remaining 50% get no distillation gradient. Loss = token-mean over the selected tokens.
 # Experiment/output dir: opsd_loent50.
@@ -17,6 +17,4 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
 ray stop --force >/dev/null 2>&1 || true
 bash "$RSI/train_scripts/opsd/_run_verl.sh" "$RSI/configs/opsd/qwen3_8b_opsd.yaml" \
-    actor_rollout_ref.actor.fsdp_config.param_offload=True \
-    actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
     entropy_select=low entropy_select_ratio=0.5 "$@"
