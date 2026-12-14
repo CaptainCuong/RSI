@@ -68,21 +68,20 @@ after the script name override config values.
 
 | Model | GPUs | Config |
 |---|---|---|
-| Qwen3-0.6B | 1 | `configs/opsd/qwen3_0_6b_opsd.yaml` |
-| Qwen3-1.7B | 1 | `configs/opsd/qwen3_1_7b_opsd.yaml` |
-| Qwen3-4B | 1, parameter and optimizer offload to CPU | `configs/opsd/qwen3_4b_opsd.yaml` |
-| Qwen3-8B | 1, parameter and optimizer offload to CPU | `configs/opsd/qwen3_8b_opsd.yaml` |
+| Qwen3-1.7B | 2 | `configs/opsd/qwen3_1_7b_opsd.yaml` |
+| Qwen3-4B | 2 | `configs/opsd/qwen3_4b_opsd.yaml` |
+| Qwen3-8B | 2, parameter and optimizer offload between phases | `configs/opsd/qwen3_8b_opsd.yaml` |
 
 ```bash
 # Baseline OPSD (forward KL on all tokens)
-GPU=0 bash train_scripts/opsd/run_qwen3_4b_opsd.sh
+GPUS=0,1 bash train_scripts/opsd/run_qwen3_4b_opsd.sh
 
 # Override any config value on the command line
-GPU=0 bash train_scripts/opsd/run_qwen3_4b_opsd.sh num_epochs=1 save_steps=50
+GPUS=0,1 bash train_scripts/opsd/run_qwen3_4b_opsd.sh num_epochs=1 save_steps=50
 ```
 
-Every model trains on one GPU, chosen with `GPU` (default 0 for 4B and 8B, 3 for 0.6B and 1.7B).
-The batch size does not depend on the number of GPUs, so all model sizes take the same number of steps.
+Every model trains on two GPUs, chosen with `GPUS` (default `2,3`). The batch size does not depend
+on the number of GPUs, so all model sizes take the same number of steps.
 
 ### Variants
 
@@ -91,21 +90,22 @@ The batch size does not depend on the number of GPUs, so all model sizes take th
 | [`opsd/`](train_scripts/opsd) | Baseline: forward KL, KL(teacher ‖ student), on all tokens | `top_k_distill` |
 | [`opsd_rkl/`](train_scripts/opsd_rkl) | Reverse KL, KL(student ‖ teacher) | `divergence=reverse` |
 | [`opsd_entsel/`](train_scripts/opsd_entsel) | Train only on the 50% highest- or lowest-entropy tokens of each response | `entropy_select=high\|low`, `entropy_select_ratio=0.5`, `entropy_select_source` |
-| [`opsd_klsel/`](train_scripts/opsd_klsel) | Train only on the tokens with the highest or lowest teacher–student divergence | `kl_select=high\|low`, `kl_select_ratio` |
-| [`opsd_traceflow/`](train_scripts/opsd_traceflow) | Weights each token's loss by attention flow from the question to the `\boxed{}` answer (0.6B only) | suffix `_flow` |
 
-Entropy selection combined with the two divergences, for 4B and 8B:
+Main experiment grid: 3 token sets × 2 divergences = 6 settings, each for Qwen3-1.7B, 4B and 8B
+(`<m>` = `1_7b`, `4b`, `8b`). All use the same learning rate (1e-6), 4 epochs, a
+checkpoint every 100 steps and 2 GPUs.
 
-| | Forward KL | Reverse KL |
+| Tokens trained on | Forward KL | Reverse KL |
 |---|---|---|
-| High entropy | `opsd_entsel/run_qwen3_{4b,8b}_opsd_hient.sh` | `opsd_rkl/run_qwen3_{4b,8b}_opsd_hient_rkl.sh` |
-| Low entropy | `opsd_entsel/run_qwen3_{4b,8b}_opsd_loent.sh` | `opsd_rkl/run_qwen3_{4b,8b}_opsd_loent_rkl.sh` |
+| All tokens | `opsd/run_qwen3_<m>_opsd.sh` | `opsd_rkl/run_qwen3_<m>_opsd_rkl.sh` |
+| 50% highest entropy | `opsd_entsel/run_qwen3_<m>_opsd_hient.sh` | `opsd_rkl/run_qwen3_<m>_opsd_hient_rkl.sh` |
+| 50% lowest entropy | `opsd_entsel/run_qwen3_<m>_opsd_loent.sh` | `opsd_rkl/run_qwen3_<m>_opsd_loent_rkl.sh` |
 
 ```bash
-GPU=0 bash train_scripts/opsd_rkl/run_qwen3_8b_opsd_loent_rkl.sh
+GPUS=0,1 bash train_scripts/opsd_rkl/run_qwen3_8b_opsd_loent_rkl.sh
 ```
 
-`entropy_select` and `kl_select` cannot be used together. `divergence=reverse` needs `beta: 0.0`
+`divergence=reverse` needs `beta: 0.0`
 or `1.0` in the config.
 
 ### Outputs
@@ -150,7 +150,7 @@ bash eval/eval.sh Qwen/Qwen3-4B math,aime,amc 0 bf16
 
 | Argument | Default | Notes |
 |---|---|---|
-| `MODEL_PATH` | `Qwen/Qwen3-0.6B` | Hugging Face id or a converted checkpoint directory |
+| `MODEL_PATH` | `Qwen/Qwen3-0.6B` (pass your model) | Hugging Face id or a converted checkpoint directory |
 | `DATA_NAMES` | `math,aime,amc,minerva,gpqa` | Comma-separated folders in `eval/data/` |
 | `GPUS` | `0` | Comma-separated GPU ids |
 | `PRECISION` | `bf16` | `bf16`, `fp16` or `fp32` |
@@ -165,13 +165,18 @@ Available benchmarks in `eval/data/`: `math`, `aime`, `aime25`, `aime26`, `amc`,
 
 ### Evaluate every checkpoint of a run
 
-The `eval/eval_opsd_*.sh` scripts convert each `global_step_<N>` of a run (skipping ones already
-converted) and evaluate it. Copy one and set `RUN_DIR` to your run, `OUTPUT_DIR` to where results
-should go, and the paths `VERL_PYTHON` and `VERL_DIR` to your training environment and
-`third_party/verl`:
+Convert and evaluate each saved step in a loop (run from the repo root, training environment active
+for the conversion; conversion is skipped when a step already has Hugging Face weights):
 
 ```bash
-GPU=0 STEPS="100 200 300" bash eval/eval_opsd_hient50_rkl_0.6b.sh
+RUN_DIR=outputs/math12k/Qwen3-4B/opsd_hient50_rkl/<timestamp>
+for step in 100 200 300; do
+    actor=$PWD/$RUN_DIR/global_step_$step/actor
+    ls $actor/huggingface/*.safetensors >/dev/null 2>&1 || \
+        (cd third_party/verl && python -m verl.model_merger merge --backend fsdp \
+            --local_dir $actor --target_dir $actor/huggingface)
+    bash eval/eval.sh $actor/huggingface math,aime,amc 0 bf16 outputs/eval/opsd_hient50_rkl_4b
+done
 ```
 
 ## Repository layout

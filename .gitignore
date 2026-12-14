@@ -52,3 +52,10 @@ nohup.out
 
 # OS
 .DS_Store
+
+# Qwen3-0.6B experiments are kept locally only
+configs/opsd/qwen3_0_6b*.yaml
+train_scripts/opsd*/run_qwen3_0_6b_*.sh
+train_scripts/train_qwen3_0.6B*.sh
+eval/eval_*0.6b.sh
+analysis/plot_opsd_0.6b_analysis.py

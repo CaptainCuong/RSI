@@ -1,10 +1,10 @@
-# On-policy self-distillation (OPSD) for Qwen3-8B on RSI's math12k, 1 GPU (vLLM TP=1, param+optimizer offload).
+# On-policy self-distillation (OPSD) for Qwen3-8B on RSI's math12k, 2 GPUs (FSDP DP=2, vLLM TP=1).
 # Same recipe as configs/math12k/qwen3_0_6b_opsd.yaml (answer-only teacher hint, thinking off),
-# on 1 GPU.
+# scaled to 2 GPUs.
 method: opsd
 model_path: Qwen/Qwen3-8B
 use_lora: false
-n_gpus_per_node: 1
+n_gpus_per_node: 2
 
 learning_rate: 1e-6
 num_epochs: 4
